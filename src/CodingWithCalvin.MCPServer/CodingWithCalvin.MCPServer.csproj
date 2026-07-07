@@ -21,7 +21,8 @@
 
   <ItemGroup>
     <Content Include="..\..\LICENSE">
-      <Link>resources\LICENSE</Link>
+      <Link>resources\LICENSE.txt</Link>
+      <TargetPath>LICENSE.txt</TargetPath>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
     <Content Include="..\..\resources\logo.png">
