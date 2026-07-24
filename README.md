@@ -227,6 +227,7 @@ Configure the extension at **Tools > Options > MCP Server**:
 |---------|-------------|---------|
 | Auto-start server | Start the MCP server when Visual Studio launches | Off |
 | Binding Address | Address the server binds to | `localhost` |
+| Allow Remote Connections | Permit non-loopback binding without authentication (trusted networks only) | Off |
 | HTTP Port | Port for the MCP server | `5050` |
 | Server Name | Name reported to MCP clients | `Visual Studio MCP` |
 | Log Level | Minimum log level for output | `Information` |

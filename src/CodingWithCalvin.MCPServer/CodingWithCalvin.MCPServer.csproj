@@ -45,7 +45,7 @@
 
   <!-- Build and publish the server project as self-contained -->
   <Target Name="BuildServer" BeforeTargets="Build">
-    <Exec Command="dotnet publish &quot;$(ServerProjectDir)CodingWithCalvin.MCPServer.Server.csproj&quot; -c $(Configuration) --self-contained -r win-x64 -o &quot;$(ServerPublishDir)&quot;" />
+    <Exec Command="dotnet publish &quot;$(ServerProjectDir)CodingWithCalvin.MCPServer.Server.csproj&quot; -c $(Configuration) --self-contained -r win-x64 --artifacts-path &quot;$(MSBuildProjectDirectory)\obj\server-artifacts&quot; -o &quot;$(ServerPublishDir)&quot;" />
     <Message Importance="high" Text="Server published to: $(ServerPublishDir)" />
   </Target>
 

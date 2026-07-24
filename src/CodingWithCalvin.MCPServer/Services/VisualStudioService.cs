@@ -429,6 +429,11 @@ public class VisualStudioService : IVisualStudioService
 
     public async Task<int> ReplaceTextAsync(string oldText, string newText)
     {
+        if (string.IsNullOrEmpty(oldText))
+        {
+            return 0;
+        }
+
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
         var dte = await GetDteAsync();
 
@@ -486,9 +491,14 @@ public class VisualStudioService : IVisualStudioService
 
     public async Task<List<FindResult>> FindAsync(string searchText, bool matchCase = false, bool wholeWord = false)
     {
+        var results = new List<FindResult>();
+        if (string.IsNullOrEmpty(searchText))
+        {
+            return results;
+        }
+
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
         var dte = await GetDteAsync();
-        var results = new List<FindResult>();
 
         var doc = dte.ActiveDocument;
         if (doc == null)
@@ -513,13 +523,17 @@ public class VisualStudioService : IVisualStudioService
             var index = 0;
             while ((index = line.IndexOf(searchText, index, comparison)) >= 0)
             {
-                results.Add(new FindResult
+                if (!wholeWord || IsWordBoundary(line, index, searchText.Length))
                 {
-                    Line = i + 1,
-                    Column = index + 1,
-                    Text = line.Trim(),
-                    DocumentPath = doc.FullName
-                });
+                    results.Add(new FindResult
+                    {
+                        Line = i + 1,
+                        Column = index + 1,
+                        Text = line.Trim(),
+                        DocumentPath = doc.FullName
+                    });
+                }
+
                 index += searchText.Length;
             }
         }
@@ -536,7 +550,7 @@ public class VisualStudioService : IVisualStudioService
 
         try
         {
-            dte.Solution.SolutionBuild.Build(true);
+            dte.Solution.SolutionBuild.Build(false);
             return true;
         }
         catch (Exception ex)
@@ -558,7 +572,7 @@ public class VisualStudioService : IVisualStudioService
         {
             var config = dte.Solution.SolutionBuild.ActiveConfiguration.Name;
             var normalizedPath = NormalizePath(projectName);
-            dte.Solution.SolutionBuild.BuildProject(config, normalizedPath, true);
+            dte.Solution.SolutionBuild.BuildProject(config, normalizedPath, false);
             return true;
         }
         catch (Exception ex)
@@ -578,7 +592,7 @@ public class VisualStudioService : IVisualStudioService
 
         try
         {
-            dte.Solution.SolutionBuild.Clean(true);
+            dte.Solution.SolutionBuild.Clean(false);
             return true;
         }
         catch (Exception ex)
@@ -754,7 +768,7 @@ public class VisualStudioService : IVisualStudioService
         var dte = await GetDteAsync();
         var result = new WorkspaceSymbolResult();
 
-        if (dte.Solution == null || string.IsNullOrWhiteSpace(query))
+        if (dte.Solution == null || string.IsNullOrWhiteSpace(query) || maxResults <= 0)
         {
             return result;
         }
@@ -978,6 +992,10 @@ public class VisualStudioService : IVisualStudioService
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
         var dte = await GetDteAsync();
         var result = new ReferencesResult();
+        if (maxResults <= 0)
+        {
+            return result;
+        }
 
         try
         {
@@ -1121,8 +1139,11 @@ public class VisualStudioService : IVisualStudioService
 
     private static bool IsWordBoundary(string text, int start, int length)
     {
-        var beforeOk = start == 0 || !char.IsLetterOrDigit(text[start - 1]);
-        var afterOk = start + length >= text.Length || !char.IsLetterOrDigit(text[start + length]);
+        static bool IsIdentifierCharacter(char character) =>
+            char.IsLetterOrDigit(character) || character == '_';
+
+        var beforeOk = start == 0 || !IsIdentifierCharacter(text[start - 1]);
+        var afterOk = start + length >= text.Length || !IsIdentifierCharacter(text[start + length]);
         return beforeOk && afterOk;
     }
 

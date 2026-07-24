@@ -16,7 +16,8 @@
     <PackageReference Include="MessagePack" Version="3.1.8" />
     <PackageReference Include="Microsoft.VisualStudio.Editor" Version="17.0.*" />
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.0.*" />
-    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.0.5241" PrivateAssets="all" />
+    <!-- Modern build tooling supports dotnet MSBuild; runtime references remain at VS 17.0. -->
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.12.2069" PrivateAssets="all" />
     <PackageReference Include="System.Diagnostics.DiagnosticSource" Version="9.0.1" />
   </ItemGroup>
 
@@ -48,7 +49,8 @@
   <PropertyGroup>
     <ExtensionSourceDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\CodingWithCalvin.MCPServer\'))</ExtensionSourceDir>
     <ServerProjectDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\CodingWithCalvin.MCPServer.Server\'))</ServerProjectDir>
-    <ServerPublishDir>$(ServerProjectDir)bin\$(Configuration)\net9.0\publish\</ServerPublishDir>
+    <!-- Keep compatibility packaging isolated from the 17.12 project during parallel solution builds. -->
+    <ServerPublishDir>$(ServerProjectDir)bin\$(Configuration)\net9.0\publish-17.0\</ServerPublishDir>
     <NuGetPackageRoot Condition="'$(NuGetPackageRoot)' == ''">$(USERPROFILE)\.nuget\packages\</NuGetPackageRoot>
     <VsixPackageDir>$(MSBuildThisFileDirectory)bin\$(Configuration)\</VsixPackageDir>
     <VsixPackageStagingDir>$(MSBuildProjectDirectory)\obj\$(Configuration)\vsix\</VsixPackageStagingDir>
@@ -57,7 +59,7 @@
   </PropertyGroup>
 
   <Target Name="BuildServer" BeforeTargets="Build">
-    <Exec Command="dotnet publish &quot;$(ServerProjectDir)CodingWithCalvin.MCPServer.Server.csproj&quot; -c $(Configuration) --self-contained -r win-x64 -o &quot;$(ServerPublishDir)&quot;" />
+    <Exec Command="dotnet publish &quot;$(ServerProjectDir)CodingWithCalvin.MCPServer.Server.csproj&quot; -c $(Configuration) --self-contained -r win-x64 --artifacts-path &quot;$(MSBuildProjectDirectory)\obj\server-artifacts&quot; -o &quot;$(ServerPublishDir)&quot;" />
     <Message Importance="high" Text="Server published to: $(ServerPublishDir)" />
   </Target>
 
@@ -80,9 +82,9 @@
   <Target Name="PackageVsix" AfterTargets="CopyServerToOutput">
     <PropertyGroup>
       <VsixToolsPath Condition="'$(VsixToolsPath)' == ''">$(VsSDKToolsPath)</VsixToolsPath>
-      <VsixToolsPath Condition="'$(VsixToolsPath)' == ''">$(NuGetPackageRoot)microsoft.vssdk.buildtools\17.0.5241\tools\vssdk\bin</VsixToolsPath>
+      <VsixToolsPath Condition="'$(VsixToolsPath)' == ''">$(NuGetPackageRoot)microsoft.vssdk.buildtools\17.12.2069\tools\vssdk\bin</VsixToolsPath>
       <VsixIncludesPath Condition="'$(VsixIncludesPath)' == ''">$(VsSDKIncludes)</VsixIncludesPath>
-      <VsixIncludesPath Condition="'$(VsixIncludesPath)' == ''">$(NuGetPackageRoot)microsoft.vssdk.buildtools\17.0.5241\tools\vssdk\inc</VsixIncludesPath>
+      <VsixIncludesPath Condition="'$(VsixIncludesPath)' == ''">$(NuGetPackageRoot)microsoft.vssdk.buildtools\17.12.2069\tools\vssdk\inc</VsixIncludesPath>
       <VsixContentTypesFile>$(VsixPackageStagingDir)[Content_Types].xml</VsixContentTypesFile>
     </PropertyGroup>
 

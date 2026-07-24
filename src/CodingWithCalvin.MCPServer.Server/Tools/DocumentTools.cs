@@ -88,6 +88,11 @@ public class DocumentTools
         [Description("The line number to start reading from (1-based). Defaults to 1.")] int offset = 1,
         [Description("Maximum number of lines to read. Defaults to 500. Use smaller values for large files.")] int limit = 500)
     {
+        if (limit <= 0)
+        {
+            return "Limit must be greater than zero";
+        }
+
         var content = await _rpcClient.ReadDocumentAsync(path);
         if (content == null)
         {

@@ -9,6 +9,7 @@ public struct ServerStartSettings
     public string ServerName;
     public string LogLevel;
     public int LogRetentionDays;
+    public bool AllowRemoteConnections;
     public Microsoft.VisualStudio.Shell.Interop.IVsOutputWindowPane? OutputPane;
 }
 
@@ -19,4 +20,6 @@ public interface IServerProcessManager
 
     Task StartAsync(ServerStartSettings settings);
     Task StopAsync();
+    Task RestartAsync(ServerStartSettings settings);
+    Task ShutdownAsync();
 }

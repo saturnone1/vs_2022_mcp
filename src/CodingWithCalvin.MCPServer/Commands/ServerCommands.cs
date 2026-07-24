@@ -51,7 +51,7 @@ internal sealed class ServerCommands
         // Show Available Tools command
         var showToolsCommandId = new CommandID(VSCommandTableVsct.guidMCPServerPackageCmdSet.Guid, VSCommandTableVsct.guidMCPServerPackageCmdSet.cmdidShowTools);
         var showToolsCommand = new OleMenuCommand(OnShowTools, showToolsCommandId);
-        showToolsCommand.BeforeQueryStatus += OnBeforeQueryStatusStop;
+        showToolsCommand.BeforeQueryStatus += OnBeforeQueryStatusShowTools;
         commandService.AddCommand(showToolsCommand);
     }
 
@@ -91,6 +91,16 @@ internal sealed class ServerCommands
         }
     }
 
+    private static void OnBeforeQueryStatusShowTools(object sender, EventArgs e)
+    {
+        if (sender is OleMenuCommand command)
+        {
+            command.Text = "Show Available Tools";
+            command.Enabled = Volatile.Read(ref _operationInProgress) == 0
+                && MCPServerPackage.RpcServer?.IsConnected == true;
+        }
+    }
+
     private static bool TryBeginOperation(string operation)
     {
         if (Interlocked.CompareExchange(ref _operationInProgress, 1, 0) != 0)
@@ -123,6 +133,7 @@ internal sealed class ServerCommands
             ServerName = settings?.ServerName ?? "Visual Studio MCP",
             LogLevel = settings?.LogLevel.ToString() ?? "Information",
             LogRetentionDays = settings?.LogRetentionDays ?? 7,
+            AllowRemoteConnections = settings?.AllowRemoteConnections ?? false,
             OutputPane = MCPServerPackage.OutputPaneService?.GetPane()
         };
     }
@@ -131,16 +142,26 @@ internal sealed class ServerCommands
     {
         if (!TryBeginOperation("start")) return;
         MCPServerPackage.LogLoad("Command: Start Server requested");
-        // Capture everything we need on UI thread before going to background
-        EnsureServicesInitialized();
-        var serverManager = MCPServerPackage.ServerManager;
-        if (serverManager == null)
+        IServerProcessManager? serverManager;
+        ServerStartSettings startSettings;
+        try
+        {
+            // Capture everything we need on UI thread before going to background.
+            EnsureServicesInitialized();
+            serverManager = MCPServerPackage.ServerManager;
+            if (serverManager == null)
+            {
+                throw new InvalidOperationException("MCP server services are unavailable");
+            }
+
+            startSettings = CaptureSettings();
+        }
+        catch (Exception ex)
         {
             EndOperation();
+            _ = ShowOperationErrorAsync("start", ex);
             return;
         }
-
-        var startSettings = CaptureSettings();
 
         _ = Task.Run(async () =>
         {
@@ -195,22 +216,31 @@ internal sealed class ServerCommands
     {
         if (!TryBeginOperation("restart")) return;
         MCPServerPackage.LogLoad("Command: Restart Server requested");
-        EnsureServicesInitialized();
-        var serverManager = MCPServerPackage.ServerManager;
-        if (serverManager == null)
+        IServerProcessManager? serverManager;
+        ServerStartSettings startSettings;
+        try
+        {
+            EnsureServicesInitialized();
+            serverManager = MCPServerPackage.ServerManager;
+            if (serverManager == null)
+            {
+                throw new InvalidOperationException("MCP server services are unavailable");
+            }
+
+            startSettings = CaptureSettings();
+        }
+        catch (Exception ex)
         {
             EndOperation();
+            _ = ShowOperationErrorAsync("restart", ex);
             return;
         }
-
-        var startSettings = CaptureSettings();
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await serverManager.StopAsync();
-                await serverManager.StartAsync(startSettings);
+                await serverManager.RestartAsync(startSettings);
             }
             catch (Exception ex)
             {

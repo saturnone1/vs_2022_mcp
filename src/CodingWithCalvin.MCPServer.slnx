@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="CodingWithCalvin.MCPServer/CodingWithCalvin.MCPServer.csproj" />
+  <Project Path="CodingWithCalvin.MCPServer.VS2022_17_0/CodingWithCalvin.MCPServer.VS2022_17_0.csproj" />
   <Project Path="CodingWithCalvin.MCPServer.Server/CodingWithCalvin.MCPServer.Server.csproj" />
   <Project Path="CodingWithCalvin.MCPServer.Shared/CodingWithCalvin.MCPServer.Shared.csproj" />
 </Solution>
