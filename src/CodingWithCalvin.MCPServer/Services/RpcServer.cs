@@ -15,6 +15,7 @@ namespace CodingWithCalvin.MCPServer.Services;
 public class RpcServer : IRpcServer, IVisualStudioRpc
 {
     private readonly IVisualStudioService _vsService;
+    private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
     private NamedPipeServerStream? _pipeServer;
     private JsonRpc? _jsonRpc;
     private IServerRpc? _serverProxy;
@@ -34,17 +35,31 @@ public class RpcServer : IRpcServer, IVisualStudioRpc
 
     public async Task StartAsync(string pipeName)
     {
-        if (IsListening)
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            return;
+            if (_listenerTask != null && !_listenerTask.IsCompleted)
+            {
+                if (IsListening)
+                {
+                    return;
+                }
+
+                throw new InvalidOperationException("The previous RPC listener is still stopping");
+            }
+
+            _listenerTask = null;
+            _cts?.Dispose();
+            _cts = new CancellationTokenSource();
+
+            PipeName = pipeName;
+            IsListening = true;
+            _listenerTask = Task.Run(() => ListenAsync(_cts.Token));
         }
-
-        PipeName = pipeName;
-        _cts = new CancellationTokenSource();
-        IsListening = true;
-
-        _listenerTask = Task.Run(() => ListenAsync(_cts.Token));
-        await Task.CompletedTask;
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     private async Task ListenAsync(CancellationToken cancellationToken)
@@ -88,42 +103,53 @@ public class RpcServer : IRpcServer, IVisualStudioRpc
 
     public async Task StopAsync()
     {
-        if (!IsListening)
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            return;
-        }
+            var listenerTask = _listenerTask;
+            if (listenerTask == null)
+            {
+                IsListening = false;
+                return;
+            }
 
-        IsListening = false;
-        _cts?.Cancel();
+            IsListening = false;
+            _cts?.Cancel();
 
-        // Dispose JsonRpc to break out of the Completion await
-        _jsonRpc?.Dispose();
-        _pipeServer?.Dispose();
+            // Dispose JsonRpc and the pipe to break both Completion and
+            // WaitForConnectionAsync before permitting a new listener.
+            _jsonRpc?.Dispose();
+            _pipeServer?.Dispose();
 
-        if (_listenerTask != null)
-        {
             try
             {
-                // Use a timeout to prevent hanging forever
-                var timeoutTask = Task.Delay(2000);
-                var completedTask = await Task.WhenAny(_listenerTask, timeoutTask).ConfigureAwait(false);
+                var timeoutTask = Task.Delay(5000);
+                var completedTask = await Task.WhenAny(listenerTask, timeoutTask).ConfigureAwait(false);
                 if (completedTask == timeoutTask)
                 {
-                    // Listener didn't stop in time, just continue
+                    throw new TimeoutException("RPC listener did not stop within 5 seconds");
                 }
+
+                await listenerTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 // Expected
             }
-            catch
+            finally
             {
-                // Ignore other exceptions during shutdown
+                if (listenerTask.IsCompleted)
+                {
+                    _listenerTask = null;
+                    _cts?.Dispose();
+                    _cts = null;
+                }
             }
         }
-
-        _cts?.Dispose();
-        _cts = null;
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     public void Dispose()
@@ -134,7 +160,16 @@ public class RpcServer : IRpcServer, IVisualStudioRpc
         }
 
         _disposed = true;
-        StopAsync().GetAwaiter().GetResult();
+        try
+        {
+            StopAsync().GetAwaiter().GetResult();
+        }
+        catch
+        {
+            // Dispose must not destabilize Visual Studio shutdown.
+        }
+
+        _lifecycleGate.Dispose();
     }
 
     public async Task<List<ToolInfo>> GetAvailableToolsAsync()

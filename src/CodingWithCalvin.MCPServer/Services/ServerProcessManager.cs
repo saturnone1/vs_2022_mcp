@@ -2,7 +2,10 @@ using System;
 using System.ComponentModel.Composition;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Reflection;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using CodingWithCalvin.MCPServer.Dialogs;
 using Microsoft.VisualStudio.Shell;
@@ -16,6 +19,7 @@ namespace CodingWithCalvin.MCPServer.Services;
 public class ServerProcessManager : IServerProcessManager
 {
     private readonly IRpcServer _rpcServer;
+    private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
     private readonly object _processSync = new object();
     private readonly object _logSync = new object();
     private Process? _serverProcess;
@@ -23,6 +27,7 @@ public class ServerProcessManager : IServerProcessManager
     private StreamWriter? _logFileWriter;
     private string? _logFilePath;
     private IVsOutputWindowPane? _outputPane;
+    private bool _shutdownRequested;
 
     public bool IsRunning
     {
@@ -44,128 +49,243 @@ public class ServerProcessManager : IServerProcessManager
 
     public async Task StartAsync(ServerStartSettings settings)
     {
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StartCoreAsync(settings).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    public async Task RestartAsync(ServerStartSettings settings)
+    {
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+            await StartCoreAsync(settings).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    public async Task ShutdownAsync()
+    {
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _shutdownRequested = true;
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    private async Task StartCoreAsync(ServerStartSettings settings)
+    {
+        if (_shutdownRequested)
+        {
+            throw new InvalidOperationException("The MCP server manager is shutting down");
+        }
+
         if (IsRunning)
         {
             return;
         }
 
+        if (!settings.AllowRemoteConnections && !IsLoopbackBinding(settings.BindingAddress))
+        {
+            throw new InvalidOperationException(
+                "Remote MCP binding is disabled because the endpoint has no authentication. " +
+                "Use a loopback address or explicitly enable Allow Remote Connections in settings.");
+        }
+
+        Process? staleProcess = null;
+        lock (_processSync)
+        {
+            if (_serverProcess != null && _serverProcess.HasExited)
+            {
+                staleProcess = _serverProcess;
+                _serverProcess = null;
+            }
+        }
+
+        staleProcess?.Dispose();
+
         try
         {
             InitializeLogging(settings);
 
-        // Generate unique pipe name for this VS instance
-        _pipeName = $"vsmcp-{Process.GetCurrentProcess().Id}";
+            // Generate a unique pipe name for this Visual Studio instance.
+            _pipeName = $"vsmcp-{Process.GetCurrentProcess().Id}";
 
-        // Start the RPC server first
-        await _rpcServer.StartAsync(_pipeName).ConfigureAwait(false);
+            // Start the RPC server before the child connects.
+            await _rpcServer.StartAsync(_pipeName).ConfigureAwait(false);
 
-        // Find the server executable
-        var extensionDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-        var serverExe = Path.Combine(extensionDir!, "Server", "CodingWithCalvin.MCPServer.Server.exe");
+            var extensionDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            var serverExe = Path.Combine(extensionDir!, "Server", "CodingWithCalvin.MCPServer.Server.exe");
+            if (!File.Exists(serverExe))
+            {
+                throw new FileNotFoundException("MCP Server executable not found", serverExe);
+            }
 
-        if (!File.Exists(serverExe))
-        {
-            throw new FileNotFoundException("MCP Server executable not found", serverExe);
-        }
+            var arguments = $"--pipe {QuoteCommandLineArgument(_pipeName)} --parent-pid {Process.GetCurrentProcess().Id} --host {QuoteCommandLineArgument(settings.BindingAddress)} --port {settings.Port} --name {QuoteCommandLineArgument(settings.ServerName)} --log-level {QuoteCommandLineArgument(settings.LogLevel)}";
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = serverExe,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
 
-        // Start the server process
-        var arguments = $"--pipe \"{_pipeName}\" --parent-pid {Process.GetCurrentProcess().Id} --host \"{settings.BindingAddress}\" --port {settings.Port} --name \"{settings.ServerName}\" --log-level {settings.LogLevel}";
-
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = serverExe,
-            Arguments = arguments,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        var process = Process.Start(startInfo);
-
-        if (process == null)
-        {
-            throw new InvalidOperationException("Failed to start MCP Server process");
-        }
+            var process = Process.Start(startInfo);
+            if (process == null)
+            {
+                throw new InvalidOperationException("Failed to start MCP Server process");
+            }
 
             lock (_processSync)
             {
                 _serverProcess = process;
             }
 
-        process.EnableRaisingEvents = true;
-        process.Exited += OnProcessExited;
+            process.EnableRaisingEvents = true;
+            process.Exited += OnProcessExited;
 
-        // Stream child output without tying process control to log delivery.
-        _ = ReadOutputAsync(process.StandardOutput);
-        _ = ReadOutputAsync(process.StandardError);
+            var startupReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = ReadOutputAsync(process.StandardOutput, startupReady);
+            _ = ReadOutputAsync(process.StandardError, startupReady);
 
-        Log($"Server started (PID: {process.Id})");
-        Log($"Binding: http://{settings.BindingAddress}:{settings.Port}");
-        Log($"Log file: {_logFilePath}");
+            Log($"Server started (PID: {process.Id})");
+            Log($"Binding: http://{settings.BindingAddress}:{settings.Port}");
+            Log($"Log file: {_logFilePath}");
 
-            // Starting the child is the Start command's only responsibility.
-            // Runtime bind failures are reported by the child process logs.
-            await Task.Yield();
+            var startupTimer = Stopwatch.StartNew();
+            while (!startupReady.Task.IsCompleted && startupTimer.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                if (process.HasExited)
+                {
+                    throw new InvalidOperationException($"MCP Server process exited during startup with code {process.ExitCode}");
+                }
+
+                await Task.WhenAny(startupReady.Task, Task.Delay(50)).ConfigureAwait(false);
+            }
+
+            if (!startupReady.Task.IsCompleted)
+            {
+                throw new TimeoutException("MCP Server did not become ready within 15 seconds");
+            }
+
+            if (process.HasExited)
+            {
+                throw new InvalidOperationException($"MCP Server process exited during startup with code {process.ExitCode}");
+            }
+
+            Log("Server is ready");
         }
         catch (Exception ex)
         {
             Log($"Server startup failed: {ex.Message}");
-            await StopAsync().ConfigureAwait(false);
+            try
+            {
+                await StopCoreAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanupException)
+            {
+                Log($"Server startup cleanup failed: {cleanupException.Message}");
+            }
+
             throw;
         }
     }
 
-    public async Task StopAsync()
+    private async Task StopCoreAsync()
     {
         Process? process;
         lock (_processSync)
         {
             process = _serverProcess;
-            _serverProcess = null;
         }
 
-        if (process != null && !process.HasExited)
+        try
         {
-            try
+            if (process != null)
             {
-                Log("Stopping server...");
-
                 // Unsubscribe from Exited event to prevent duplicate logging
                 process.Exited -= OnProcessExited;
 
-                // Ask politely, but never let RPC block the Stop command.
-                if (_rpcServer.IsConnected)
+                if (!process.HasExited)
                 {
-                    var shutdownTask = _rpcServer.RequestShutdownAsync();
-                    await Task.WhenAny(shutdownTask, Task.Delay(500)).ConfigureAwait(false);
-                }
+                    Log("Stopping server...");
 
-                var exited = await Task.Run(() => process.WaitForExit(1000)).ConfigureAwait(false);
-                if (!exited)
-                {
-                    Log("Forcing server termination...");
-                    process.Kill();
-                    await Task.Run(() => process.WaitForExit(1000)).ConfigureAwait(false);
+                    // RequestShutdownAsync has its own bounded timeout.
+                    if (_rpcServer.IsConnected)
+                    {
+                        await _rpcServer.RequestShutdownAsync().ConfigureAwait(false);
+                    }
+
+                    var exited = await Task.Run(() => process.WaitForExit(3000)).ConfigureAwait(false);
+                    if (!exited)
+                    {
+                        Log("Graceful shutdown timed out; forcing server termination...");
+                        process.Kill();
+                        exited = await Task.Run(() => process.WaitForExit(2000)).ConfigureAwait(false);
+                        if (!exited)
+                        {
+                            throw new TimeoutException("MCP Server process did not terminate after it was killed");
+                        }
+                    }
                 }
 
                 Log($"Server stopped (Code: {process.ExitCode})");
             }
-            catch
-            {
-                // Process may have already exited
-            }
         }
-
-        process?.Dispose();
-
-        await _rpcServer.StopAsync().ConfigureAwait(false);
-
-        // Close log file
-        lock (_logSync)
+        finally
         {
-            _logFileWriter?.Dispose();
-            _logFileWriter = null;
+            lock (_processSync)
+            {
+                if (ReferenceEquals(_serverProcess, process))
+                {
+                    _serverProcess = null;
+                }
+            }
+
+            try
+            {
+                process?.Dispose();
+                await _rpcServer.StopAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                // Always close the log even if RPC cleanup reports a failure.
+                lock (_logSync)
+                {
+                    _logFileWriter?.Dispose();
+                    _logFileWriter = null;
+                }
+            }
         }
     }
 
@@ -236,7 +356,7 @@ public class ServerProcessManager : IServerProcessManager
         }
     }
 
-    private async Task ReadOutputAsync(StreamReader reader)
+    private async Task ReadOutputAsync(StreamReader reader, TaskCompletionSource<bool> startupReady)
     {
         try
         {
@@ -250,6 +370,12 @@ public class ServerProcessManager : IServerProcessManager
 
                 if (line.Length > 0)
                 {
+                    if (string.Equals(line, "VSMCP_READY", StringComparison.Ordinal))
+                    {
+                        startupReady.TrySetResult(true);
+                        continue;
+                    }
+
                     Log($"[SERVER] {line}");
                 }
             }
@@ -258,6 +384,49 @@ public class ServerProcessManager : IServerProcessManager
         {
             // Stream closed, ignore
         }
+    }
+
+    private static string QuoteCommandLineArgument(string value)
+    {
+        var result = new StringBuilder(value.Length + 2);
+        result.Append('"');
+
+        var backslashCount = 0;
+        foreach (var character in value)
+        {
+            if (character == '\\')
+            {
+                backslashCount++;
+                continue;
+            }
+
+            if (character == '"')
+            {
+                result.Append('\\', backslashCount * 2 + 1);
+                result.Append('"');
+                backslashCount = 0;
+                continue;
+            }
+
+            result.Append('\\', backslashCount);
+            result.Append(character);
+            backslashCount = 0;
+        }
+
+        result.Append('\\', backslashCount * 2);
+        result.Append('"');
+        return result.ToString();
+    }
+
+    private static bool IsLoopbackBinding(string bindingAddress)
+    {
+        if (string.Equals(bindingAddress, "localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var normalizedAddress = bindingAddress.Trim().Trim('[', ']');
+        return IPAddress.TryParse(normalizedAddress, out var address) && IPAddress.IsLoopback(address);
     }
 
     private void Log(string message)

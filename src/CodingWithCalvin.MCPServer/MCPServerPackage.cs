@@ -136,6 +136,7 @@ public sealed class MCPServerPackage : AsyncPackage
                             ServerName = Settings.ServerName,
                             LogLevel = Settings.LogLevel.ToString(),
                             LogRetentionDays = Settings.LogRetentionDays,
+                            AllowRemoteConnections = Settings.AllowRemoteConnections,
                             OutputPane = OutputPaneService?.GetPane()
                         };
                         _ = Task.Run(async () =>
@@ -168,22 +169,39 @@ public sealed class MCPServerPackage : AsyncPackage
 
     public void InitializeServices()
     {
-        if (VsService == null && _componentModel != null)
+        if (_componentModel == null)
         {
-            VsService = _componentModel.GetService<IVisualStudioService>();
-            RpcServer = _componentModel.GetService<IRpcServer>();
-            ServerManager = _componentModel.GetService<IServerProcessManager>();
-            OutputPaneService = _componentModel.GetService<IOutputPaneService>();
+            return;
         }
+
+        // Resolve each service independently so that a transient failure partway
+        // through MEF composition can be retried by the next command.
+        VsService ??= _componentModel.GetService<IVisualStudioService>();
+        RpcServer ??= _componentModel.GetService<IRpcServer>();
+        ServerManager ??= _componentModel.GetService<IServerProcessManager>();
+        OutputPaneService ??= _componentModel.GetService<IOutputPaneService>();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            ServerManager?.StopAsync().GetAwaiter().GetResult();
+            try
+            {
+                ServerManager?.ShutdownAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                LogLoad("Dispose: server shutdown failed", ex);
+            }
+
             RpcServer?.Dispose();
             VsixTelemetry.Shutdown();
+            ServerManager = null;
+            RpcServer = null;
+            VsService = null;
+            OutputPaneService = null;
+            Settings = null;
             Instance = null;
         }
 

@@ -54,6 +54,11 @@ public class SettingsDialogPage : DialogPage
     public string BindingAddress { get; set; } = DefaultBindingAddress;
 
     [Category("Server")]
+    [DisplayName("Allow Remote Connections")]
+    [Description("Allow binding to a non-loopback address. WARNING: the MCP endpoint has no authentication, so remote clients can control Visual Studio. Keep this disabled unless the network is trusted and protected.")]
+    public bool AllowRemoteConnections { get; set; }
+
+    [Category("Server")]
     [DisplayName("Port")]
     [Description("The HTTP port the MCP server listens on. Requires server restart to take effect.")]
     public int Port { get; set; } = DefaultPort;
@@ -83,7 +88,7 @@ public class SettingsDialogPage : DialogPage
     [Category("Startup")]
     [DisplayName("Auto-start Server")]
     [Description("Automatically start the MCP server when Visual Studio launches.")]
-    public bool AutoStart { get; set; } = true;
+    public bool AutoStart { get; set; }
 
     public override void LoadSettingsFromStorage()
     {
