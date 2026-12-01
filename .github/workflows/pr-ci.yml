@@ -1,0 +1,22 @@
+name: VSIX PR CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: CodingWithCalvin/.github/.github/workflows/vsix-build.yml@78e04757e13e1fe76cee239538080373c2ea29fe
+
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all CI jobs to pass
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: exit 1
