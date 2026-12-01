@@ -1,19 +1,31 @@
-name: VSIX PR CI
+name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    uses: CodingWithCalvin/.github/.github/workflows/vsix-build.yml@78e04757e13e1fe76cee239538080373c2ea29fe
+  verify:
+    name: Verify
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.100'
+      - name: Build the Visual Studio extension
+        run: dotnet build src/CodingWithCalvin.MCPServer/CodingWithCalvin.MCPServer.csproj --configuration Release
 
   ci-gate:
     name: CI Gate
     if: ${{ always() }}
-    needs: [build]
+    needs: [verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
