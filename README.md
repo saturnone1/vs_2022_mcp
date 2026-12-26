@@ -1,264 +1,73 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/CodingWithCalvin/VS-MCPServer/main/resources/logo.png" alt="VS MCP Server Logo" width="128" height="128">
-</p>
+# VS MCP Server — Visual Studio 2022 17.12 port
 
-<h1 align="center">VS MCP Server</h1>
+[한국어](README.ko.md) · **English**
 
-<p align="center">
-  <strong>Let AI assistants like Claude control Visual Studio through the Model Context Protocol!</strong>
-</p>
+> Let AI assistants such as Claude control Visual Studio through the [Model Context Protocol](https://modelcontextprotocol.io/). This is a personal port of [CodingWithCalvin/VS-MCPServer](https://github.com/CodingWithCalvin/VS-MCPServer) that runs on Visual Studio 2022 **17.12** and **.NET 9**.
 
-<p align="center">
-  <a href="https://github.com/CodingWithCalvin/VS-MCPServer/blob/main/LICENSE">
-    <img src="https://img.shields.io/github/license/CodingWithCalvin/VS-MCPServer?style=for-the-badge" alt="License">
-  </a>
-  <a href="https://github.com/CodingWithCalvin/VS-MCPServer/actions/workflows/build.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/CodingWithCalvin/VS-MCPServer/build.yml?style=for-the-badge" alt="Build Status">
-  </a>
-</p>
+![License](https://img.shields.io/badge/license-MIT-green)
+![.NET](https://img.shields.io/badge/.NET-9-512BD4)
+![Visual Studio](https://img.shields.io/badge/Visual%20Studio-2022%2017.12%2B-5C2D91)
+![MCP](https://img.shields.io/badge/MCP-HTTP%20%7C%20SSE-7C3AED)
 
----
+Upstream moved to .NET 10 and the Visual Studio SDK 17.14 line, which broke building and loading on 17.12. This port keeps the tool surface and fixes that.
 
-## Port to Visual Studio 2022 17.12
+## Features
 
-This repository is a personal port of the original VS MCP Server project so that it runs
-on Visual Studio 2022 **17.12**. Upstream had moved to .NET 10 and the Visual Studio SDK
-17.14 package line, which broke both building and extension loading on 17.12.
+The extension hosts an MCP server (default `http://localhost:5050`) exposing about 55 tools:
 
-### What was changed
+| Area | Tools |
+|---|---|
+| Solution | `solution_open/close/info`, `project_list/info`, `startup_project_get/set` |
+| Documents | `document_active/list/open/read/write/save/close/cleanup` |
+| Editor | `editor_find/goto_line/insert/replace`, `selection_get/set` |
+| Build | `build_solution/project/status/cancel`, `clean_solution` |
+| Navigation | `find_references`, `goto_definition`, `symbol_document`, `symbol_workspace` |
+| Debugger | launch/stop/break/continue, step into/over/out, breakpoints, call stack, locals, evaluate, set variable, status |
+| Diagnostics | `errors_list`, `output_list_panes/read/write` |
+| Windows | `toolwindow_show/hide`, `window_activate/list` |
 
-- Retargeted the server project and shared library from `net10.0` to `net9.0`.
-- Added `global.json` so local builds use the .NET 9 SDK line.
-- Pinned the Visual Studio SDK packages to the 17.12 line.
-- Narrowed the VSIX manifest install target to Visual Studio 2022 17.12 and above.
-- Added an explicit VSIX packaging target — the SDK-style VSIX project did not emit a
-  `.vsix` in this environment.
-- Added a packaging script that builds the base VSIX with the Visual Studio SDK's
-  `VsixUtil`, then injects the extension payload at a stable path.
-- Excluded Visual Studio-provided assemblies (`Microsoft.VisualStudio.*`, `EnvDTE*`,
-  `stdole.*`, `VSLangProj*`) from the VSIX payload so they cannot collide with Visual
-  Studio's own.
-- Removed the external `CodingWithCalvin.Otel4Vsix` / OpenTelemetry dependency for 17.12
-  load compatibility, replacing the existing calls with a no-op telemetry shim.
-- Wrote initialisation logs to `%LOCALAPPDATA%\VS-MCPServer\extension-load.log` to make
-  package load failures traceable.
-- Bumped the VSIX version to `1.0.2`.
+### What this port changes
 
-### Building
+- Retargeted the server and shared library from `net10.0` to `net9.0`; `global.json` pins the .NET 9 SDK line.
+- Pinned Visual Studio SDK packages to 17.12 and narrowed the VSIX install target to 17.12+.
+- Added an explicit VSIX packaging target and script (`VsixUtil`), excluding Visual Studio-provided assemblies from the payload.
+- Replaced the OpenTelemetry dependency with a no-op telemetry shim for load compatibility.
+- Writes init logs to `%LOCALAPPDATA%\VS-MCPServer\extension-load.log`; VSIX version `1.0.2`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  client[MCP client<br/>Claude Desktop / Claude Code] -- "HTTP :5050 (or legacy SSE)" --> server[MCPServer.Server<br/>MCP server]
+  server -- "named pipes<br/>JSON-RPC" --> vs[Visual Studio extension<br/>tool implementations]
+```
+
+Projects under `src/`: `CodingWithCalvin.MCPServer` (VSIX), `.Server` (MCP server), `.Shared` (RPC contracts), `.VS2022_17_0` (17.0 package variant).
+
+## Quick start
 
 ```powershell
 dotnet build src\CodingWithCalvin.MCPServer.slnx -c Release -m:1
+# VSIX: src\CodingWithCalvin.MCPServer\bin\Release\VS-MCPServer.vsix
 ```
 
-The VSIX is produced at:
-
-```text
-src\CodingWithCalvin.MCPServer\bin\Release\VS-MCPServer.vsix
-```
-
-When testing install or load problems, uninstall any existing MCP Server extension, close
-Visual Studio completely, and reinstall. Clear the Visual Studio component model cache as
-well if the problem persists.
-
-## 🤔 What is this?
-
-**VS MCP Server** exposes Visual Studio features through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/), enabling AI assistants like Claude to interact with your IDE programmatically. Open files, read code, build projects, and more - all through natural conversation!
-
-## ✨ Features
-
-### 📂 Solution Tools
-
-| Tool | Description |
-|------|-------------|
-| `project_info` | Get detailed project information |
-| `project_list` | List all projects in the solution |
-| `solution_close` | Close the current solution |
-| `solution_info` | Get information about the current solution |
-| `solution_open` | Open a solution file |
-| `startup_project_get` | Get the current startup project |
-| `startup_project_set` | Set the startup project for debugging |
-
-### 📝 Document Tools
-
-| Tool | Description |
-|------|-------------|
-| `document_active` | Get the active document |
-| `document_cleanup` | Run code cleanup on a document |
-| `document_close` | Close a document |
-| `document_list` | List all open documents |
-| `document_open` | Open a file in the editor |
-| `document_read` | Read document contents |
-| `document_save` | Saves an open document |
-| `document_write` | Write to a document |
-
-### ✏️ Editor Tools
-
-| Tool | Description |
-|------|-------------|
-| `editor_find` | Search within documents |
-| `editor_goto_line` | Navigate to a specific line |
-| `editor_insert` | Insert text at cursor position |
-| `editor_replace` | Find and replace text |
-| `selection_get` | Get the current text selection |
-| `selection_set` | Set the selection range |
-
-### 🔨 Build Tools
-
-| Tool | Description |
-|------|-------------|
-| `build_cancel` | Cancel a running build |
-| `build_project` | Build a specific project |
-| `build_solution` | Build the entire solution |
-| `build_status` | Get current build status |
-| `clean_solution` | Clean the solution |
-
-### 🧭 Navigation Tools
-
-| Tool | Description |
-|------|-------------|
-| `find_references` | Find all references to a symbol |
-| `goto_definition` | Navigate to the definition of a symbol |
-| `symbol_document` | Get all symbols defined in a document |
-| `symbol_workspace` | Search for symbols across the solution |
-
-### 🐛 Debugger Tools
-
-| Tool | Description |
-|------|-------------|
-| `debugger_add_breakpoint` | Add a breakpoint at a file and line |
-| `debugger_break` | Pause execution (Ctrl+Alt+Break) |
-| `debugger_continue` | Continue execution (F5) |
-| `debugger_evaluate` | Evaluate an expression in the current debug context |
-| `debugger_get_callstack` | Get the call stack |
-| `debugger_get_locals` | Get local variables in current frame |
-| `debugger_launch` | Start debugging (F5), optionally for a specific project |
-| `debugger_launch_without_debugging` | Start without debugger (Ctrl+F5), optionally for a specific project |
-| `debugger_list_breakpoints` | List all breakpoints |
-| `debugger_remove_breakpoint` | Remove a breakpoint |
-| `debugger_set_variable` | Set the value of a local variable |
-| `debugger_status` | Get current debugger state |
-| `debugger_step_into` | Step into (F11) |
-| `debugger_step_out` | Step out (Shift+F11) |
-| `debugger_step_over` | Step over (F10) |
-| `debugger_stop` | Stop debugging (Shift+F5) |
-
-### 🔍 Diagnostics Tools
-
-| Tool | Description |
-|------|-------------|
-| `errors_list` | Read build errors, warnings, and messages from the Error List |
-| `output_list_panes` | List all available Output window panes |
-| `output_read` | Read content from an Output window pane |
-| `output_write` | Write a message to an Output window pane |
-
-### 🪟 Window Tools
-
-| Tool | Description |
-|------|-------------|
-| `toolwindow_hide` | Hide (close) a tool window by caption |
-| `toolwindow_show` | Show a tool window by name (SolutionExplorer, ErrorList, Output, Terminal, etc.) |
-| `window_activate` | Activate (focus) a window by caption |
-| `window_list` | List all open windows with caption, kind, visibility, and GUID |
-
-## 🛠️ Installation
-
-### Visual Studio Marketplace
-
-1. Open Visual Studio 2022 17.12 or later
-2. Go to **Extensions > Manage Extensions**
-3. Search for "MCP Server"
-4. Click **Download** and restart Visual Studio
-
-### Manual Installation
-
-Download the latest `.vsix` from the [Releases](https://github.com/CodingWithCalvin/VS-MCPServer/releases) page and double-click to install.
-
-## 🚀 Usage
-
-### ▶️ Starting the Server
-
-1. Open Visual Studio
-2. Go to **Tools > MCP Server > Start Server** (or enable auto-start in settings)
-3. The MCP server starts on `http://localhost:5050`
-
-### 🤖 Configuring Claude Desktop & Claude Code
-
-Add this to your Claude Desktop or Claude Code MCP settings (preferred HTTP method):
+Close Visual Studio, install the `.vsix`, then start the server via **Tools > MCP Server > Start Server** (or enable auto-start). Point your MCP client at it:
 
 ```json
 {
   "mcpServers": {
-    "visualstudio": {
-      "type": "http",
-      "url": "http://localhost:5050"
-    }
+    "visualstudio": { "type": "http", "url": "http://localhost:5050" }
   }
 }
 ```
 
-**Legacy SSE method** (deprecated, but still supported):
+Legacy SSE (`"type": "sse"`, `http://localhost:5050/sse`) is still supported. Settings live at **Tools > Options > MCP Server** (auto-start, bind address `localhost`, port `5050`, server name, log level, log retention 7 days). If install or load fails, uninstall the old extension, fully close Visual Studio and reinstall; clear the component model cache if needed.
 
-```json
-{
-  "mcpServers": {
-    "visualstudio": {
-      "type": "sse",
-      "url": "http://localhost:5050/sse"
-    }
-  }
-}
-```
+## Requirements
 
-> ℹ️ **Note:** The HTTP method is the preferred standard. SSE (Server-Sent Events) is a legacy protocol and should only be used for backward compatibility.
+- Visual Studio 2022 17.12 or later with the *Visual Studio extension development* workload (to build)
+- .NET 9 SDK (`global.json`)
 
-### ⚙️ Settings
+## License and provenance
 
-Configure the extension at **Tools > Options > MCP Server**:
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| Auto-start server | Start the MCP server when Visual Studio launches | Off |
-| Binding Address | Address the server binds to | `localhost` |
-| HTTP Port | Port for the MCP server | `5050` |
-| Server Name | Name reported to MCP clients | `Visual Studio MCP` |
-| Log Level | Minimum log level for output | `Information` |
-| Log Retention | Days to keep log files | `7` |
-
-## 🏗️ Architecture
-
-```
-+------------------+              +----------------------+   named pipes   +------------------+
-|  Claude Desktop  |   HTTP/SSE  |  MCPServer.Server    | <-------------> |  VS Extension    |
-|  (MCP Client)    | <---------> |  (MCP Server)        |    JSON-RPC     |  (Tool Impl)     |
-+------------------+    :5050    +----------------------+                 +------------------+
-```
-
-## 🤝 Contributing
-
-Contributions are welcome! Whether it's bug reports, feature requests, or pull requests - all feedback helps make this extension better.
-
-### 🔧 Development Setup
-
-1. Clone the repository
-2. Open `src/CodingWithCalvin.MCPServer.slnx` in Visual Studio 2022
-3. Ensure you have the "Visual Studio extension development" workload installed
-4. Ensure you have the .NET 9 SDK installed
-5. Press F5 to launch the experimental instance
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
----
-
-## 👥 Contributors
-
-<!-- readme: contributors -start -->
-<a href="https://github.com/CalvinAllen"><img src="https://avatars.githubusercontent.com/u/41448698?v=4&s=64" width="64" height="64" align="left" alt="CalvinAllen"></a> <a href="https://github.com/Gh61"><img src="https://avatars.githubusercontent.com/u/10837736?v=4&s=64" width="64" height="64" align="left" alt="Gh61"></a> <a href="https://github.com/laviRZ"><img src="https://avatars.githubusercontent.com/u/29277997?v=4&s=64" width="64" height="64" align="left" alt="laviRZ"></a> <a href="https://github.com/shaiku"><img src="https://avatars.githubusercontent.com/u/16620522?v=4&s=64" width="64" height="64" align="left" alt="shaiku"></a> <br clear="all">
-<!-- readme: contributors -end -->
-
----
-
-<p align="center">
-  Made with ❤️ by <a href="https://github.com/CodingWithCalvin">Coding With Calvin</a>
-</p>
+MIT — see [LICENSE](LICENSE). Original work © 2025 Calvin Allen / Coding With Calvin ([VS-MCPServer](https://github.com/CodingWithCalvin/VS-MCPServer)); this repository is a port and is not affiliated with upstream.
